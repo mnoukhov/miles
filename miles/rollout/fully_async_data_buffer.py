@@ -194,7 +194,11 @@ class DefaultDataBuffer(DataBuffer):
         async with self._cond:
             while len(self._buffer) >= self._capacity:
                 await self._cond.wait()
-            self._buffer.append(input)
+            if self._resampling_policy.train_first(input):
+                at = next((i for i, x in enumerate(self._buffer) if not self._resampling_policy.train_first(x)), None)
+                self._buffer.insert(len(self._buffer) if at is None else at, input)
+            else:
+                self._buffer.append(input)
             self._cond.notify_all()
 
     def _preput_filter(self, input: DataBufferInput) -> bool:
