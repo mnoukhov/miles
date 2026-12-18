@@ -8,8 +8,9 @@ trains:
 - ``drop`` (:class:`NoResampling`): one round per prompt; a failed round is discarded.
 - ``retry`` (:class:`ResampleOnFailure`): a round lost to an abort or staleness is redone.
 - ``never_give_up`` (:class:`~miles.rollout.never_give_up.NeverGiveUp`): a round the dynamic
-  sampling filter would discard because every response is wrong is retried sequentially, and
-  the group that finally trains merges all of its attempts together.
+  sampling filter would discard because every response is wrong is retried sequentially. The
+  filter judges all of the prompt's attempts together, and the group that finally trains merges
+  them.
 """
 
 from __future__ import annotations
@@ -53,6 +54,14 @@ class ResamplingPolicy:
 
     def __call__(self, entry: DataBufferInput, outcome: GroupOutcome) -> None:
         raise NotImplementedError
+
+    def merge_before_filter(self, entry: DataBufferInput) -> None:
+        """Called on a finished group just before ``--dynamic-sampling-filter-path`` judges it.
+
+        A policy may edit ``entry.group`` in place so the filter judges more than this round, e.g.
+        never_give_up's earlier attempts at the prompt. It is then told the filter's verdict on that
+        group as ``KEPT`` or ``FILTERED``. By default the filter sees the round as it finished.
+        """
 
     def prune_stale(self, entry: DataBufferInput, *, current_version: int | None) -> None:
         """Called on a buffered group that went over ``--max-weight-staleness``, before it is dropped.

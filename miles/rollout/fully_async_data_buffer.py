@@ -153,8 +153,8 @@ class DefaultDataBuffer(DataBuffer):
     (3) resampling: the ``ResamplingPolicy`` picked by ``--async-unused-samples-handler``
         is told every group's outcome (see ``resampling.py``): drop discards aborted
         and stale groups, retry recycles their prompts for regeneration, and
-        never_give_up also retries filter rejections and merges them into the kept
-        group. Missing-reward and filter rejections are recorded as dropped here.
+        never_give_up also retries filter rejections, and has the filter judge a
+        prompt's attempts merged into one group. Missing-reward and filter rejections are recorded as dropped here.
     """
 
     def __init__(self, input: DataBufferConstructorInput):
@@ -218,6 +218,8 @@ class DefaultDataBuffer(DataBuffer):
             return False
 
         self._metric_gatherer.on_group_before_dynamic_filter(self._args, input.group)
+        # The policy may widen what the filter judges, e.g. never_give_up's earlier attempts at the prompt.
+        self._resampling_policy.merge_before_filter(input)
         output = call_dynamic_filter(self._dynamic_filter, self._args, input.group)
         if not output.keep:
             self._metric_gatherer.on_dynamic_filter_drop(reason=output.reason)

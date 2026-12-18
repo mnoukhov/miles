@@ -95,9 +95,12 @@ def _entry(group: list[Sample]) -> DataBufferInput:
 
 
 def _offer(ngu: NeverGiveUp, group: list[Sample]) -> FilterOutput:
-    """What the buffer does with a finished group: filter it, then tell the policy what became of it."""
+    """What the buffer does with a finished group: let the policy merge it, filter it, then tell the
+    policy what became of it."""
+    entry = _entry(group)
+    ngu.merge_before_filter(entry)
     output = nonzero_std(ngu._args, group)
-    ngu(_entry(group), GroupOutcome.KEPT if output.keep else GroupOutcome.FILTERED)
+    ngu(entry, GroupOutcome.KEPT if output.keep else GroupOutcome.FILTERED)
     return output
 
 
@@ -226,6 +229,39 @@ class TestNeverGiveUp:
         assert _offer(ngu, retry).keep
         assert [sample.index for sample in retry] == [0, 1, 2, 3]
         assert retry[0].metadata[REWARD_BASELINE_KEY]["count"] == 2 * GROUP_SIZE
+
+    def test_all_wrong_then_all_right_trains_as_one_merged_group(self):
+        """Neither attempt has signal alone; the filter judges the chain, which has the most."""
+        ngu, requeued = _make_ngu()
+        assert not _offer(ngu, _group(7, [0.0] * GROUP_SIZE, first_index=100)).keep
+        retry = _answer(requeued.pop(0), [1.0] * GROUP_SIZE)
+
+        assert _offer(ngu, retry).keep
+        assert [sample.reward for sample in retry] == [0.0] * GROUP_SIZE + [1.0] * GROUP_SIZE
+        assert retry[0].metadata[REWARD_BASELINE_KEY] == {"sum": 4.0, "sq_sum": 4.0, "count": 2 * GROUP_SIZE}
+        assert requeued == [] and ngu._chains == {}
+        metrics = ngu.collect_metrics()
+        assert metrics["rollout/ngu/accepted_retried_chains"] == 1
+        assert metrics["rollout/ngu/solved_filtered_chains"] == 0
+
+    def test_all_wrong_twice_is_split_back_out_and_requeued(self):
+        ngu, requeued = _make_ngu()
+        _offer(ngu, _group(7, [0.0] * GROUP_SIZE, first_index=100))
+        retry = _answer(requeued.pop(0), [0.0] * GROUP_SIZE)
+
+        assert not _offer(ngu, retry).keep
+        assert [sample.index for sample in retry] == [0, 1, 2, 3]  # the stored attempt left the group again
+        assert len(ngu._chains[7].samples) == 2 * GROUP_SIZE
+        assert ngu._chains[7].rejected_attempts == 2
+        assert len(requeued) == 1
+
+    def test_all_right_after_a_stale_all_wrong_attempt_is_dropped_as_solved(self):
+        """The stored attempt is too old to merge, so the retry is judged alone."""
+        ngu, requeued = _make_ngu(max_weight_staleness=2)
+        _offer(ngu, _group(7, [0.0] * GROUP_SIZE, version=0))
+
+        assert not _offer(ngu, _answer(requeued.pop(0), [1.0] * GROUP_SIZE, version=5)).keep
+        assert requeued == [] and ngu._chains == {}
 
     def test_chains_survive_a_checkpoint_round_trip(self):
         ngu, requeued = _make_ngu()
@@ -377,6 +413,19 @@ class TestDefaultDataBufferWithNeverGiveUp:
         metrics = buffer.get_metrics()
         assert metrics["rollout/dynamic_filter/drop_zero_std"] == 1
         assert metrics["rollout/ngu/filter_retries"] == 1
+
+    async def test_all_wrong_then_all_right_reaches_training_as_one_group(self):
+        buffer, requeued, _ = self._buffer()
+        await buffer.put(_entry(_group(0, [0.0] * GROUP_SIZE, first_index=100)))
+        await buffer.put(_entry(_answer(requeued.pop(0), [1.0] * GROUP_SIZE)))
+
+        [entry] = await buffer.get(num_groups=1)
+
+        assert [sample.reward for sample in entry.group] == [0.0] * GROUP_SIZE + [1.0] * GROUP_SIZE
+        assert requeued == []
+        metrics = buffer.get_metrics()
+        assert metrics["rollout/dynamic_filter/drop_zero_std"] == 1  # only the first attempt
+        assert metrics["rollout/ngu/accepted_retried_chains"] == 1
 
     async def test_an_aborted_retry_is_requeued_instead_of_losing_the_chain(self):
         buffer, requeued, admissions = self._buffer()

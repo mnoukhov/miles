@@ -154,6 +154,7 @@ from dataclasses import dataclass
 
 from miles.rollout.filter_hub.base_types import DynamicFilterOutput
 from miles.rollout.fully_async_data_buffer import DefaultDataBuffer, Group, GroupOutcome
+from miles.rollout.resampling import make_resampling_policy
 from miles.rollout.session.errors import FORCING_REFUSED_TURNS_KEY
 from miles.utils.types import WeightVersionSpan, WeightVersionsPerCall
 
@@ -235,6 +236,35 @@ async def _settle(times: int = 20) -> None:
 def _reject_group_1(args, group, **kwargs) -> DynamicFilterOutput:
     keep = group[0].group_index != 1
     return DynamicFilterOutput(keep=keep, reason=None if keep else "rejected")
+
+
+_filter_inputs: list[list[Sample]] = []
+
+
+def _record_filter_input(args, group, **kwargs) -> DynamicFilterOutput:
+    _filter_inputs.append(list(group))
+    return DynamicFilterOutput(keep=False, reason="rejected")
+
+
+class TestMergeBeforeFilter:
+    @pytest.mark.parametrize("handler", ["drop", "retry"])
+    async def test_a_policy_without_a_merge_leaves_the_filter_input_alone(self, handler: str) -> None:
+        """Only never_give_up widens what the filter judges; a repeated prompt is judged one round at a time."""
+        _filter_inputs.clear()
+        args = _make_single_policy_args(
+            async_unused_samples_handler=handler, dynamic_sampling_filter_path=f"{__name__}._record_filter_input"
+        )
+        policy = make_resampling_policy(
+            args, data_source=None, requeue=lambda group: None, admission_changed=lambda: None
+        )
+        buffer = DefaultDataBuffer(DataBufferConstructorInput(args=args, resampling_policy=policy))
+        first, second = _make_finished_group(1, reward=0.0), _make_finished_group(1, reward=1.0)
+
+        await _put(buffer, first)
+        await _put(buffer, second)
+
+        assert _filter_inputs == [first, second]
+        assert len(first) == len(second) == GROUP_SIZE
 
 
 # =============================== staleness ================================
