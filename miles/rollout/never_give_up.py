@@ -3,8 +3,8 @@
 Selected with ``--async-unused-samples-handler never_give_up`` under ``--fully-async``. With
 dynamic sampling, a prompt group with no learning signal (for example all rewards equal) is
 dropped. NGU instead requeues the *same* prompt until it is solved or, with ``--ngu-max-budget M``,
-until the prompt has had M attempts (at most ``M * n_samples_per_prompt`` samples). All attempts at one prompt form a *chain* that
-shares the first attempt's ``group_index``.
+until the filter has rejected M attempts at it. All attempts at one prompt form a *chain* that shares
+the first attempt's ``group_index``.
 
 :class:`NeverGiveUp` is a :class:`~miles.rollout.resampling.ResamplingPolicy`: each attempt is a
 round of ``n_samples_per_prompt`` samples, retried sequentially. The dynamic filter judges a chain
@@ -25,7 +25,7 @@ NGU is then told the outcome of every finished group:
 
 Merged groups make the number of samples per rollout vary, so NGU requires
 ``--use-dynamic-global-batch-size``: each rollout still drains ``rollout_batch_size`` groups, and
-the trainer takes one optimizer step on however many samples they hold.
+the trainer sizes its global batch from however many samples they hold.
 
 A merged group trains against its whole chain, stale-pruned attempts included: NGU stamps the chain's
 reward totals under :data:`~miles.rollout.resampling.REWARD_BASELINE_KEY`, and before the GRPO step
@@ -54,7 +54,7 @@ class PendingChain:
 
     retry_template: Sample
     best_reward: float | None = None  # None right after a stale reset
-    samples: list[Sample] = field(default_factory=list)  # buffered attempts, n_samples_per_prompt each
+    samples: list[Sample] = field(default_factory=list)  # attempts fresh enough to merge, n_samples_per_prompt each
     reward_sum: float = 0.0
     reward_sq_sum: float = 0.0
     sample_count: int = 0
@@ -67,8 +67,8 @@ class NeverGiveUp(NoResampling):
 
     Failed rounds are dropped as under ``drop``, and NGU decides whether their chain gets another
     round. Before the dynamic filter, a group is replaced in place by the merged chain, so the filter
-    judges, and the buffer trains on, whatever ``entry.group`` holds afterwards. The pending chains live here, so one instance outlives a
-    single rollout and is checkpointed with the rollout function.
+    judges, and the buffer trains on, whatever ``entry.group`` holds afterwards. The pending chains
+    live here, so one instance outlives a single rollout and is checkpointed with the rollout function.
 
     ``requeue`` resubmits a prompt group ahead of new prompts; ``reserve_sample_indices`` hands out
     fresh ``Sample.index`` values for the retries (the data source's counter).
@@ -103,9 +103,10 @@ class NeverGiveUp(NoResampling):
 
     def merge_before_filter(self, entry: DataBufferInput) -> None:
         """Put the chain's fresh-enough buffered attempts in front of the new one, so the filter
-        judges the whole chain. :meth:`_keep_going_or_drop` splits them back out on a rejection."""
+        judges the whole chain. :meth:`_keep_going_or_drop` splits them back out on a rejection.
+        Attempts too old to merge only get older, so the chain forgets their samples here."""
         group = entry.group
-        if (pending := self._chains.get(group[0].group_index)) is None:
+        if (pending := self._chains.get(_chain_id(group))) is None:
             return
         merged = prune_stale_attempts(
             pending.samples + group,
@@ -114,6 +115,7 @@ class NeverGiveUp(NoResampling):
             max_staleness=self._args.max_weight_staleness,
         )
         pending.merged_samples = len(merged) - len(group)
+        pending.samples = merged[: pending.merged_samples]
         group[:] = merged
 
     def prune_stale(self, entry: DataBufferInput, *, current_version: int | None) -> None:
@@ -169,7 +171,7 @@ class NeverGiveUp(NoResampling):
     def _merge_into_kept(self, group: list[Sample]) -> None:
         """End the chain of a group :meth:`merge_before_filter` merged: stamp the chain-wide baseline,
         which also counts the buffered attempts too stale to merge, on every sample."""
-        chain_id = group[0].group_index
+        chain_id = _chain_id(group)
         pending = self._chains.pop(chain_id, None) or PendingChain(retry_template=group[0])
         attempt = group[pending.merged_samples :]
         rewards = _rewards(self._args, attempt)
@@ -186,13 +188,14 @@ class NeverGiveUp(NoResampling):
             sample.metadata[REWARD_BASELINE_KEY] = dict(baseline)
 
     def _retry_pending_chain(self, group: list[Sample]) -> None:
-        if (pending := self._chains.get(group[0].group_index)) is not None:
+        if (pending := self._chains.get(_chain_id(group))) is not None:
             self._metrics["recovery_retries"] += 1
             self._requeue_chain(pending.retry_template)
 
     def _keep_going_after_stale(self, group: list[Sample]) -> None:
         """A stale accepted attempt failed to train, but its rewards still shape the baseline."""
-        pending = self._chains.get(group[0].group_index) or PendingChain(retry_template=group[0])
+        chain_id = _chain_id(group)
+        pending = self._chains.get(chain_id) or PendingChain(retry_template=group[0])
         rewards = _rewards(self._args, group)
         baseline = group[0].metadata.get(REWARD_BASELINE_KEY) or {
             "sum": sum(rewards),
@@ -204,12 +207,12 @@ class NeverGiveUp(NoResampling):
         pending.reward_sq_sum += baseline["sq_sum"]
         pending.sample_count += baseline["count"]
         pending.best_reward = None
-        self._chains[group[0].group_index] = pending
+        self._chains[chain_id] = pending
         self._metrics["stale_retries"] += 1
         self._requeue_chain(pending.retry_template)
 
     def _keep_going_or_drop(self, group: list[Sample]) -> None:
-        chain_id = group[0].group_index
+        chain_id = _chain_id(group)
         pending = self._chains.pop(chain_id, None) or PendingChain(retry_template=group[0])
         group[:] = group[pending.merged_samples :]  # split the merged buffered attempts back out
         pending.merged_samples = 0
@@ -238,6 +241,12 @@ class NeverGiveUp(NoResampling):
         self._requeue(make_retry_group(retry_template, sample_indices=sample_indices))
 
 
+def _chain_id(group: list[Sample]) -> int:
+    if isinstance(group[0], list):
+        raise TypeError("never_give_up does not support compact rollouts, whose groups hold lists of samples")
+    return group[0].group_index
+
+
 def _rewards(args, group: list[Sample]) -> list[float]:
     return [sample.get_reward_value(args) for sample in group]
 
@@ -251,13 +260,16 @@ def _split_attempts(group: list[Sample], *, attempt_size: int) -> list[list[Samp
 
 
 def make_retry_group(retry_template: Sample, *, sample_indices: list[int]) -> list[Sample]:
-    """Fresh copies of a chain's prompt. They keep its ``group_index`` so the retry stays on the chain."""
+    """Fresh copies of a chain's prompt. They keep its ``group_index`` so the retry stays on the chain, but
+    not what identifies the one sample they are copied from."""
     group = []
     for index in sample_indices:
         sample = copy.deepcopy(retry_template)
         sample.reset_for_retry()
         sample.metadata.pop(REWARD_BASELINE_KEY, None)
         sample.index = index
+        sample.routing_key = None  # a shared key would send the whole retry to one engine
+        sample.rollout_id = None  # a shared id would make the retry one rollout
         group.append(sample)
     return group
 

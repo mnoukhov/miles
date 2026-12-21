@@ -564,10 +564,10 @@ class RolloutRelatedRolloutOnlyConfig(BaseConfig):
         int | None,
         Arg(
             help=(
-                "With --async-unused-samples-handler never_give_up: maximum attempts per unsolved prompt, as a "
-                "multiple of --n-samples-per-prompt (4 allows up to 4 * n_samples_per_prompt samples). A rejected "
-                "prompt is requeued until it has had this many attempts; unset retries until it is solved, and 1 "
-                "never retries. Earlier attempts are buffered until the filter keeps one; then the attempts at "
+                "With --async-unused-samples-handler never_give_up: maximum attempts per unsolved prompt, each of "
+                "--n-samples-per-prompt samples. A prompt is requeued until the dynamic filter has rejected this "
+                "many attempts; unset retries until it is solved, and 1 never retries. Attempts lost to an abort "
+                "or staleness are redone without counting. Earlier attempts are buffered until the filter keeps one; then the attempts at "
                 "most --max-weight-staleness versions old train together as one group, with the mean reward over "
                 "the whole chain of attempts as the baseline."
             )

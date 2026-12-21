@@ -154,7 +154,8 @@ class DefaultDataBuffer(DataBuffer):
         is told every group's outcome (see ``resampling.py``): drop discards aborted
         and stale groups, retry recycles their prompts for regeneration, and
         never_give_up also retries filter rejections, and has the filter judge a
-        prompt's attempts merged into one group. Missing-reward and filter rejections are recorded as dropped here.
+        prompt's attempts merged into one group. Missing-reward and filter rejections
+        are recorded as dropped here.
     """
 
     def __init__(self, input: DataBufferConstructorInput):

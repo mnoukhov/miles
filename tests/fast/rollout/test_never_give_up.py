@@ -263,6 +263,21 @@ class TestNeverGiveUp:
         assert not _offer(ngu, _answer(requeued.pop(0), [1.0] * GROUP_SIZE, version=5)).keep
         assert requeued == [] and ngu._chains == {}
 
+    def test_a_chain_forgets_the_samples_of_attempts_too_old_to_merge(self):
+        ngu, requeued = _make_ngu(max_weight_staleness=1)
+        _offer(ngu, _group(7, [0.0] * GROUP_SIZE, version=0))
+        for version in (5, 10, 15):
+            _offer(ngu, _answer(requeued.pop(0), [0.0] * GROUP_SIZE, version=version))
+
+        assert len(ngu._chains[7].samples) == GROUP_SIZE  # only the last attempt can still merge
+        assert ngu._chains[7].sample_count == 4 * GROUP_SIZE  # the baseline counts them all
+
+    def test_a_compact_group_is_refused_with_a_clear_error(self):
+        ngu, _ = _make_ngu()
+        group = _group(7, [0.0] * GROUP_SIZE)
+        with pytest.raises(TypeError, match="compact rollouts"):
+            ngu.merge_before_filter(_entry([group[:2], group[2:]]))
+
     def test_chains_survive_a_checkpoint_round_trip(self):
         ngu, requeued = _make_ngu()
         _offer(ngu, _group(7, [0.0] * GROUP_SIZE, first_index=100))
@@ -336,6 +351,14 @@ class TestHelpers:
         [retry] = make_retry_group(_group(3, [1.0])[0], sample_indices=[9])
 
         assert (retry.response, retry.reward, retry.index, retry.group_index) == ("", None, 9, 3)
+
+    def test_make_retry_group_does_not_share_the_identity_of_the_sample_it_copies(self):
+        [template] = _group(3, [0.0])
+        template.routing_key, template.rollout_id = "engine-1", 5
+
+        retry = make_retry_group(template, sample_indices=[9, 10])
+
+        assert [(sample.routing_key, sample.rollout_id) for sample in retry] == [(None, None)] * 2
 
     def test_prune_keeps_fresh_attempts_and_always_the_kept_one(self):
         stale, fresh, kept = (
@@ -520,6 +543,7 @@ class TestValidateNeverGiveUpArgs:
             custom_async_data_buffer_path=None,
             use_output_store=False,
             enable_sample_ownership_checker=False,
+            length_penalty_coeff=0.0,
         )
         return Namespace(**{**defaults, **overrides})
 
@@ -535,10 +559,15 @@ class TestValidateNeverGiveUpArgs:
             self._args(async_unused_samples_handler="drop", dynamic_sampling_filter_path=None)
         )
 
+    def test_a_budget_without_the_handler_is_rejected(self):
+        with pytest.raises(AssertionError, match="--ngu-max-budget"):
+            _validate_never_give_up_args(self._args(async_unused_samples_handler="drop", ngu_max_budget=4))
+
     @pytest.mark.parametrize(
         "overrides",
         [
             dict(ngu_max_budget=0),
+            dict(length_penalty_coeff=0.1),
             dict(dynamic_sampling_filter_path=None),
             dict(fully_async=False),
             dict(custom_async_data_buffer_path="my.Buffer"),
