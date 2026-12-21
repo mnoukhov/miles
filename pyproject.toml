@@ -61,3 +61,92 @@ norecursedirs = [
 ]
 asyncio_mode = "auto"
 # NOTE: we do not use pytest markers currently. tests are mainly separated by folders, i.e. tests/fast vs tests/e2e
+
+# ---- cluv test environment (experiment branch only, not for upstream) ----
+[project]
+name = "miles-dev"
+version = "0.0.0"
+requires-python = "==3.12.*"
+dependencies = [
+    "accelerate",
+    "aiohttp",
+    "blake3==1.0.9",
+    "blobfile",
+    "datasets",
+    "httpx[http2]",
+    "hypothesis>=5.40",
+    "kubernetes_asyncio",
+    "mcp[cli]",
+    "memray",
+    "omegaconf",
+    "onnxscript",
+    "openai",
+    "opentelemetry-api<1.46",
+    "orjson",
+    "pillow",
+    "polars==1.42.1",
+    "psycopg[binary]",
+    "pybase64",
+    "pylatexenc",
+    "pyrage==1.4.0",
+    "pytest-asyncio",
+    "pyyaml",
+    "qwen_vl_utils",
+    "ray[default]>=2.56.0,<2.59.0",
+    "safetensors>=0.8.0",
+    "sglang-router>=0.2.3",
+    "tensorboard",
+    "tqdm",
+    "transformers==5.19.0",
+    "typing_extensions>=4.5",
+    "wandb",
+    "xxhash==3.7.1",
+    "zstandard==0.25.0",
+    "torch",
+    "pytest",
+    "pytest-timeout",
+    "fastapi",
+    "uvicorn",
+    "uvloop",
+    "pyzmq",
+    "msgspec",
+    "psutil",
+    "setproctitle",
+    "einops",
+    "numpy",
+    "requests",
+    "pydantic",
+    "partial_json_parser",
+    "interegular",
+    "sentencepiece",
+    "tiktoken",
+    "scipy",
+    "IPython",
+    "prometheus-client",
+    "python-multipart",
+    "packaging",
+    "regex",
+]
+
+[tool.uv]
+package = false  # tests import miles from the repo root
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.cluv]
+job_script_path = "scripts/cluv/test.sh"
+results_path = "$SCRATCH/logs/cluv"
+results_symlink = "logs"
+
+[tool.cluv.env]
+UV_OFFLINE = "0"
+WANDB_MODE = "offline"
+
+[tool.cluv.clusters.mila]
+project_dir = "$SCRATCH/ngu-miles/miles"
