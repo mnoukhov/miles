@@ -31,7 +31,7 @@ A merged group trains against its whole chain, stale-pruned attempts included: N
 reward totals under :data:`~miles.rollout.resampling.REWARD_BASELINE_KEY`, and before the GRPO step
 :func:`~miles.rollout.resampling.baseline_rewards_and_std` shifts the rewards below the group max so
 the group's mean is the chain's mean reward, and uses the chain's reward std.
-``--disable-ngu-reward-rescaling`` turns this off, so the group is normalized over its own samples.
+``--no-ngu-reward-rescaling`` turns this off, so the group is normalized over its own samples.
 
 A port of allenai/open-instruct#1861.
 """

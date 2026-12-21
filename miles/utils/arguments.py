@@ -2422,7 +2422,7 @@ def _validate_never_give_up_args(args) -> None:
         assert max_budget is None, "--ngu-max-budget only applies with --async-unused-samples-handler never_give_up"
         assert (
             args.ngu_reward_rescaling
-        ), "--disable-ngu-reward-rescaling only applies with --async-unused-samples-handler never_give_up"
+        ), "--no-ngu-reward-rescaling only applies with --async-unused-samples-handler never_give_up"
         return
     assert max_budget is None or max_budget >= 1, f"--ngu-max-budget must be at least 1, got {max_budget}"
     assert args.fully_async, "never_give_up runs in --fully-async mode only"

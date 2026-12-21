@@ -564,7 +564,7 @@ class TestValidateNeverGiveUpArgs:
         "overrides, flag",
         [
             (dict(ngu_max_budget=4), "--ngu-max-budget"),
-            (dict(ngu_reward_rescaling=False), "--disable-ngu-reward-rescaling"),
+            (dict(ngu_reward_rescaling=False), "--no-ngu-reward-rescaling"),
         ],
     )
     def test_ngu_flags_without_the_handler_are_rejected(self, overrides, flag):

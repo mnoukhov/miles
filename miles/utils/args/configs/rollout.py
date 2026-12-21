@@ -580,12 +580,12 @@ class RolloutRelatedRolloutOnlyConfig(BaseConfig):
     ngu_reward_rescaling: A[
         bool,
         Arg(
-            cli_name="--disable-ngu-reward-rescaling",
-            action="store_false",
+            action=argparse.BooleanOptionalAction,
             help=(
-                "With --async-unused-samples-handler never_give_up: normalize a group's rewards over the samples it "
-                "trains on only. By default the mean and std cover the prompt's whole chain of attempts, including "
-                "those too stale to train on, and the rewards of the wrong responses are shifted to match."
+                "With --async-unused-samples-handler never_give_up: normalize a group's rewards with the mean and std "
+                "of the prompt's whole chain of attempts, including those too stale to train on, by shifting the "
+                "rewards of the wrong responses. Pass --no-ngu-reward-rescaling to normalize over only the samples "
+                "the group trains on."
             ),
         ),
     ] = True
