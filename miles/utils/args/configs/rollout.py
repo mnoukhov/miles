@@ -147,13 +147,16 @@ class RolloutRelatedConfig(BaseConfig):
     async_unused_samples_handler: A[
         str,
         Arg(
-            choices=["retry", "drop"],
+            choices=["retry", "drop", "never_give_up"],
             help=(
                 "What to do with a finished group fully async mode does not train on "
                 "(aborted, or beyond --max-weight-staleness): drop "
                 "(default) discards the group; retry recycles its prompts into the data "
                 "source for regeneration. Groups rejected by "
-                "--dynamic-sampling-filter-path are always dropped."
+                "--dynamic-sampling-filter-path are dropped, except by never_give_up (Never Give Up), which "
+                "keeps retrying an unsolved prompt and merges its earlier attempts into the group that finally "
+                "trains (see --ngu-max-budget). never_give_up requires --dynamic-sampling-filter-path "
+                "and --use-dynamic-global-batch-size."
             ),
         ),
     ] = "drop"
@@ -557,6 +560,35 @@ class RolloutRelatedRolloutOnlyConfig(BaseConfig):
             )
         ),
     ] = None
+    ngu_max_budget: A[
+        int | None,
+        Arg(
+            help=(
+                "With --async-unused-samples-handler never_give_up: maximum attempts per unsolved prompt, each of "
+                "--n-samples-per-prompt samples. A prompt is requeued until the dynamic filter has rejected this "
+                "many attempts; unset retries until it is solved, and 1 never retries. Attempts lost to an abort "
+                "or staleness are redone without counting. Earlier attempts are buffered until the filter keeps one; then the attempts at "
+                "most --max-weight-staleness versions old train together as one group, with the mean reward over "
+                "the whole chain of attempts as the baseline."
+            )
+        ),
+    ] = None
+    ngu_solved_reward: A[
+        float,
+        Arg(help="Reward at which a prompt counts as solved; never_give_up never requeues a solved prompt."),
+    ] = 1.0
+    ngu_reward_rescaling: A[
+        bool,
+        Arg(
+            action=argparse.BooleanOptionalAction,
+            help=(
+                "With --async-unused-samples-handler never_give_up: normalize a group's rewards with the mean and std "
+                "of the prompt's whole chain of attempts, including those too stale to train on, by shifting the "
+                "rewards of the wrong responses. Pass --no-ngu-reward-rescaling to normalize over only the samples "
+                "the group trains on."
+            ),
+        ),
+    ] = True
     rollout_submission_granularity: A[
         str | None,
         Arg(
