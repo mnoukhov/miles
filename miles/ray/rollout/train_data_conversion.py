@@ -359,10 +359,17 @@ def _normalize_rewards_by_rollout(
 
         rollout_rewards = torch.tensor(shared_rewards, dtype=torch.float)
         rollout_std = rollout_rewards.std() if len(rollout_rewards) > 1 else torch.tensor(0.0)
-        # A resampling policy may stamp a baseline over rewards outside the group (never_give_up stamps
-        # every attempt at the prompt); an unstamped group is left as is.
-        group_samples = [samples[sibling_rows[0]] for sibling_rows in rollout_segment_groups]
-        rollout_rewards, rollout_std = baseline_rewards_and_std(group_samples, rollout_rewards, rollout_std)
+        if args.ngu_reward_rescaling:
+            # A resampling policy may stamp a baseline over rewards outside the group (never_give_up stamps
+            # every attempt at the prompt); an unstamped group is left as is.
+            first_rows = [sibling_rows[0] for sibling_rows in rollout_segment_groups]
+            unshaped = raw_rewards if unshaped_rewards is None else unshaped_rewards
+            rollout_rewards, rollout_std = baseline_rewards_and_std(
+                [samples[row] for row in first_rows],
+                rollout_rewards,
+                rollout_std,
+                raw_rewards=torch.tensor([unshaped[row] for row in first_rows], dtype=torch.float),
+            )
         normalized_rollout_rewards = rollout_rewards - rollout_rewards.mean()
         # In all-correct groups the only signal is length. Standardizing it would
         # amplify arbitrarily small penalties into full-strength advantages.

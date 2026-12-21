@@ -149,29 +149,35 @@ def make_resampling_policy(
 
 
 def baseline_rewards_and_std(
-    group_samples: list[Sample], rewards: torch.Tensor, std: torch.Tensor
+    group_samples: list[Sample], rewards: torch.Tensor, std: torch.Tensor, *, raw_rewards: torch.Tensor
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """The rewards and reward std a group's GRPO step should use.
 
     A group without :data:`REWARD_BASELINE_KEY` keeps its ``rewards`` and ``std``. Otherwise the
-    rewards below the group max are shifted by one amount so the group's mean becomes the stamped
-    baseline ``b`` (the mean over every reward the stamp counts), and the std is the stamped rewards'
-    std around ``b``. The shift is skipped when it would lift a non-max reward to the max.
+    rewards of the responses below the group's best raw reward are shifted by one amount so the
+    group's mean becomes the stamped baseline ``b`` (the mean over every reward the stamp counts), and
+    the std is the stamped rewards' std around ``b``. The shift is skipped when it would lift one of
+    them to the reward of a best response.
+
+    The stamp counts ``raw_rewards``, which --length-penalty-coeff shapes into ``rewards``. The group's
+    own share of the stamp is swapped for its shaped rewards, so a group that is its whole chain is not
+    shifted. Rewards outside the group stay raw; the penalty only ever shapes correct responses.
     """
     stamp = group_samples[0].metadata.get(REWARD_BASELINE_KEY)
     if stamp is None:
         return rewards, std
 
     count = stamp["count"]
-    baseline = stamp["sum"] / count
-    variance = (stamp["sq_sum"] - count * baseline**2) / max(count - 1, 1)
+    baseline = (stamp["sum"] + float((rewards - raw_rewards).sum())) / count
+    sq_sum = stamp["sq_sum"] + float((rewards**2 - raw_rewards**2).sum())
+    variance = (sq_sum - count * baseline**2) / max(count - 1, 1)
     baseline_std = torch.tensor(max(variance, 0.0) ** 0.5)
 
-    is_negative = rewards < rewards.max()
+    is_negative = raw_rewards < raw_rewards.max()
     if not bool(is_negative.any()):
         return rewards, baseline_std
     shifted = rewards.clone()
     shifted[is_negative] += (len(rewards) * baseline - rewards.sum()) / is_negative.sum()
-    if shifted[is_negative].max() >= rewards.max():  # a non-max reward would overtake the max: skip the shift
+    if shifted[is_negative].max() >= rewards[~is_negative].min():  # would overtake a best response: skip the shift
         return rewards, baseline_std
     return shifted, baseline_std

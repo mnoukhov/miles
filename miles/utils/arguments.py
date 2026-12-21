@@ -2420,6 +2420,9 @@ def _validate_never_give_up_args(args) -> None:
     max_budget = args.ngu_max_budget
     if args.async_unused_samples_handler != "never_give_up":
         assert max_budget is None, "--ngu-max-budget only applies with --async-unused-samples-handler never_give_up"
+        assert (
+            args.ngu_reward_rescaling
+        ), "--disable-ngu-reward-rescaling only applies with --async-unused-samples-handler never_give_up"
         return
     assert max_budget is None or max_budget >= 1, f"--ngu-max-budget must be at least 1, got {max_budget}"
     assert args.fully_async, "never_give_up runs in --fully-async mode only"
@@ -2435,8 +2438,6 @@ def _validate_never_give_up_args(args) -> None:
         "never_give_up merges retried attempts into the group that trains, so a rollout's sample count varies; "
         "set --use-dynamic-global-batch-size"
     )
-    # The chain baseline sums raw rewards; the length penalty reshapes the rewards it would be compared with.
-    assert args.length_penalty_coeff == 0, "never_give_up does not support --length-penalty-coeff"
     # Earlier attempts are recorded as dropped when the filter rejects them, then trained on after all.
     assert not args.use_output_store, "never_give_up does not support --use-output-store"
     assert not args.enable_sample_ownership_checker, "never_give_up does not support --enable-sample-ownership-checker"

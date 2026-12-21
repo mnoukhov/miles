@@ -373,8 +373,9 @@ class TestHelpers:
     def test_chain_shift_moves_only_the_negatives_to_the_chain_baseline(self):
         group = _group(7, [1.0, 0.0, 0.0, 0.0])
         group[0].metadata[REWARD_BASELINE_KEY] = {"sum": 1.0, "sq_sum": 1.0, "count": 8}
+        raw = torch.tensor([1.0, 0.0, 0.0, 0.0])
 
-        rewards, std = baseline_rewards_and_std(group, torch.tensor([1.0, 0.0, 0.0, 0.0]), torch.tensor(0.5))
+        rewards, std = baseline_rewards_and_std(group, raw, torch.tensor(0.5), raw_rewards=raw)
 
         assert rewards.tolist() == pytest.approx([1.0, -1 / 6, -1 / 6, -1 / 6])
         assert float(rewards.mean()) == pytest.approx(0.125)
@@ -385,12 +386,12 @@ class TestHelpers:
         group[0].metadata[REWARD_BASELINE_KEY] = {"sum": 4.4, "sq_sum": 3.64, "count": 8}
         rewards = torch.tensor([0.6, 0.2, 0.0, 0.0])
 
-        assert torch.equal(baseline_rewards_and_std(group, rewards, rewards.std())[0], rewards)
+        assert torch.equal(baseline_rewards_and_std(group, rewards, rewards.std(), raw_rewards=rewards)[0], rewards)
 
     def test_a_group_without_a_baseline_stamp_is_left_alone(self):
         rewards = torch.tensor([1.0, 0.0])
         std = rewards.std()
-        assert baseline_rewards_and_std(_group(7, [1.0, 0.0]), rewards, std) == (rewards, std)
+        assert baseline_rewards_and_std(_group(7, [1.0, 0.0]), rewards, std, raw_rewards=rewards) == (rewards, std)
 
     def test_group_metrics_distinguish_prompt_and_sample_weighting(self):
         groups = [_versioned(0, 1), _versioned(1, 1, 2, 3), _versioned(2, 1, 2)]
@@ -543,13 +544,13 @@ class TestValidateNeverGiveUpArgs:
             custom_async_data_buffer_path=None,
             use_output_store=False,
             enable_sample_ownership_checker=False,
-            length_penalty_coeff=0.0,
+            ngu_reward_rescaling=True,
         )
         return Namespace(**{**defaults, **overrides})
 
     @pytest.mark.parametrize(
         "overrides",
-        [dict(), dict(ngu_max_budget=1), dict(ngu_max_budget=4)],
+        [dict(), dict(ngu_max_budget=1), dict(ngu_max_budget=4), dict(ngu_reward_rescaling=False)],
     )
     def test_supported_setups_pass(self, overrides):
         _validate_never_give_up_args(self._args(**overrides))
@@ -559,15 +560,21 @@ class TestValidateNeverGiveUpArgs:
             self._args(async_unused_samples_handler="drop", dynamic_sampling_filter_path=None)
         )
 
-    def test_a_budget_without_the_handler_is_rejected(self):
-        with pytest.raises(AssertionError, match="--ngu-max-budget"):
-            _validate_never_give_up_args(self._args(async_unused_samples_handler="drop", ngu_max_budget=4))
+    @pytest.mark.parametrize(
+        "overrides, flag",
+        [
+            (dict(ngu_max_budget=4), "--ngu-max-budget"),
+            (dict(ngu_reward_rescaling=False), "--disable-ngu-reward-rescaling"),
+        ],
+    )
+    def test_ngu_flags_without_the_handler_are_rejected(self, overrides, flag):
+        with pytest.raises(AssertionError, match=flag):
+            _validate_never_give_up_args(self._args(async_unused_samples_handler="drop", **overrides))
 
     @pytest.mark.parametrize(
         "overrides",
         [
             dict(ngu_max_budget=0),
-            dict(length_penalty_coeff=0.1),
             dict(dynamic_sampling_filter_path=None),
             dict(fully_async=False),
             dict(custom_async_data_buffer_path="my.Buffer"),

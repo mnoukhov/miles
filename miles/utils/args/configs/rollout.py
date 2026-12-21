@@ -577,6 +577,18 @@ class RolloutRelatedRolloutOnlyConfig(BaseConfig):
         float,
         Arg(help="Reward at which a prompt counts as solved; never_give_up never requeues a solved prompt."),
     ] = 1.0
+    ngu_reward_rescaling: A[
+        bool,
+        Arg(
+            cli_name="--disable-ngu-reward-rescaling",
+            action="store_false",
+            help=(
+                "With --async-unused-samples-handler never_give_up: normalize a group's rewards over the samples it "
+                "trains on only. By default the mean and std cover the prompt's whole chain of attempts, including "
+                "those too stale to train on, and the rewards of the wrong responses are shifted to match."
+            ),
+        ),
+    ] = True
     rollout_submission_granularity: A[
         str | None,
         Arg(

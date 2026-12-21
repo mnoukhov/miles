@@ -55,6 +55,7 @@ def _args(**overrides: object) -> Namespace:
         reward_key=None,
         length_penalty_coeff=0.0,
         length_penalty_min_tokens=1,
+        ngu_reward_rescaling=True,
         use_dynamic_global_batch_size=False,
         balance_data=False,
         use_dynamic_batch_size=False,
