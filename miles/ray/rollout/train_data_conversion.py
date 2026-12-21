@@ -361,7 +361,7 @@ def _normalize_rewards_by_rollout(
         rollout_std = rollout_rewards.std() if len(rollout_rewards) > 1 else torch.tensor(0.0)
         if args.ngu_reward_rescaling:
             # A resampling policy may stamp a baseline over rewards outside the group (never_give_up stamps
-            # every attempt at the prompt); an unstamped group is left as is.
+            # every attempt at the prompt, early_exit a pruned probe); an unstamped group is left as is.
             first_rows = [sibling_rows[0] for sibling_rows in rollout_segment_groups]
             unshaped = raw_rewards if unshaped_rewards is None else unshaped_rewards
             rollout_rewards, rollout_std = baseline_rewards_and_std(

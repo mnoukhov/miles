@@ -151,19 +151,20 @@ def make_resampling_policy(
     """The policy ``--async-unused-samples-handler`` names.
 
     ``admission_changed`` tells the producer that its submissions may change (see
-    :class:`ResamplingPolicy`). never_give_up also takes fresh sample indices for its retries from
-    ``data_source``.
+    :class:`ResamplingPolicy`). never_give_up and early_exit also take fresh sample indices for the
+    groups they requeue from ``data_source``.
     """
     name = args.async_unused_samples_handler
     if name == "drop":
         return NoResampling(args, admission_changed=admission_changed)
     if name == "retry":
         return ResampleOnFailure(admission_changed=admission_changed)
-    assert name == "never_give_up", f"unknown --async-unused-samples-handler {name!r}"
-    # Imported here: NeverGiveUp subclasses NoResampling from this module.
+    assert name in ("never_give_up", "early_exit"), f"unknown --async-unused-samples-handler {name!r}"
+    # Imported here: both subclass NoResampling from this module.
+    from miles.rollout.early_exit import EarlyExit
     from miles.rollout.never_give_up import NeverGiveUp
 
-    return NeverGiveUp(
+    return (EarlyExit if name == "early_exit" else NeverGiveUp)(
         args,
         admission_changed=admission_changed,
         reserve_sample_indices=data_source.reserve_sample_indices,
