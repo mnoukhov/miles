@@ -102,7 +102,7 @@ dependencies = [
     "wandb",
     "xxhash==3.7.1",
     "zstandard==0.25.0",
-    "torch",
+    "torch==2.14.*",  # the version the miles image ships
     "torchvision",
     "triton",
     "xgrammar",
