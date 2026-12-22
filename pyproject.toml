@@ -105,6 +105,7 @@ dependencies = [
     "torch",
     "torchvision",
     "triton",
+    "xgrammar",
     "pytest",
     "pytest-timeout",
     "fastapi",
