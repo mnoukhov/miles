@@ -2278,6 +2278,7 @@ def miles_validate_args(args):
         )
 
     _validate_never_give_up_args(args)
+    _validate_early_exit_args(args)
 
     # Multi-LoRA adapters carry their own n_samples_per_prompt; the per-group
     # normalization path already skips std for singleton groups.
@@ -2416,13 +2417,52 @@ def miles_validate_args(args):
     _validate_deploy_component(args)
 
 
+def _validate_early_exit_args(args) -> None:
+    if args.async_unused_samples_handler != "early_exit":
+        assert (
+            args.early_exit_min_probe_pass_rate is None
+            and args.early_exit_max_probe_pass_rate is None
+            and args.early_exit_merge_probe
+        ), "--early-exit-* options only apply with --async-unused-samples-handler early_exit"
+        return
+    assert (
+        args.early_exit_probe_samples >= 1
+    ), f"--early-exit-probe-samples must be at least 1, got {args.early_exit_probe_samples}"
+    low, high = args.early_exit_min_probe_pass_rate, args.early_exit_max_probe_pass_rate
+    for name, value in (("min", low), ("max", high)):
+        assert (
+            value is None or 0.0 <= value <= 1.0
+        ), f"--early-exit-{name}-probe-pass-rate must be in [0, 1], got {value}"
+    assert low is None or high is None or low <= high, f"--early-exit-min-probe-pass-rate {low} exceeds the max {high}"
+    assert args.fully_async, "early_exit runs in --fully-async mode only"
+    assert args.dynamic_sampling_filter_path == "miles.rollout.early_exit.early_exit_filter", (
+        "early_exit trains only continuations; set "
+        "--dynamic-sampling-filter-path miles.rollout.early_exit.early_exit_filter"
+    )
+    assert (
+        args.custom_async_data_buffer_path is None
+    ), "early_exit hooks into the default fully async data buffer; drop --custom-async-data-buffer-path"
+    assert not args.partial_rollout, "early_exit does not support --partial-rollout"
+    # Probes and continuations differ in size, so sample backfill would miscount group completions.
+    assert (
+        args.rollout_submission_granularity != "sample"
+    ), "early_exit does not support --rollout-submission-granularity sample"
+    assert not args.early_exit_merge_probe or args.use_dynamic_global_batch_size, (
+        "early_exit trains a probe merged with its continuation, so a rollout's sample count varies; set "
+        "--use-dynamic-global-batch-size, or pass --no-early-exit-merge-probe"
+    )
+    # A probe is recorded as dropped when the filter rejects it, then trained on with its continuation.
+    assert not args.use_output_store, "early_exit does not support --use-output-store"
+    assert not args.enable_sample_ownership_checker, "early_exit does not support --enable-sample-ownership-checker"
+
+
 def _validate_never_give_up_args(args) -> None:
     max_budget = args.ngu_max_budget
     if args.async_unused_samples_handler != "never_give_up":
         assert max_budget is None, "--ngu-max-budget only applies with --async-unused-samples-handler never_give_up"
         assert (
-            args.ngu_reward_rescaling
-        ), "--no-ngu-reward-rescaling only applies with --async-unused-samples-handler never_give_up"
+            args.ngu_reward_rescaling or args.async_unused_samples_handler == "early_exit"
+        ), "--no-ngu-reward-rescaling only applies with --async-unused-samples-handler never_give_up or early_exit"
         return
     assert max_budget is None or max_budget >= 1, f"--ngu-max-budget must be at least 1, got {max_budget}"
     assert args.fully_async, "never_give_up runs in --fully-async mode only"

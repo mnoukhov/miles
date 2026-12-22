@@ -147,7 +147,7 @@ class RolloutRelatedConfig(BaseConfig):
     async_unused_samples_handler: A[
         str,
         Arg(
-            choices=["retry", "drop", "never_give_up"],
+            choices=["retry", "drop", "never_give_up", "early_exit"],
             help=(
                 "What to do with a finished group fully async mode does not train on "
                 "(aborted, or beyond --max-weight-staleness): drop "
@@ -156,7 +156,10 @@ class RolloutRelatedConfig(BaseConfig):
                 "--dynamic-sampling-filter-path are dropped, except by never_give_up (Never Give Up), which "
                 "keeps retrying an unsolved prompt and merges its earlier attempts into the group that finally "
                 "trains (see --ngu-max-budget). never_give_up requires --dynamic-sampling-filter-path "
-                "and --use-dynamic-global-batch-size."
+                "and --use-dynamic-global-batch-size. early_exit probes each new prompt with "
+                "--early-exit-probe-samples samples and generates --n-samples-per-prompt more only if the probe's "
+                "pass rate is in range; it requires --dynamic-sampling-filter-path "
+                "miles.rollout.early_exit.early_exit_filter."
             ),
         ),
     ] = "drop"
@@ -585,7 +588,47 @@ class RolloutRelatedRolloutOnlyConfig(BaseConfig):
                 "With --async-unused-samples-handler never_give_up: normalize a group's rewards with the mean and std "
                 "of the prompt's whole chain of attempts, including those too stale to train on, by shifting the "
                 "rewards of the wrong responses. Pass --no-ngu-reward-rescaling to normalize over only the samples "
-                "the group trains on."
+                "the group trains on. Also applies to early_exit, whose baseline counts a merged probe's samples "
+                "even when they are too stale to train on."
+            ),
+        ),
+    ] = True
+    early_exit_probe_samples: A[
+        int,
+        Arg(
+            help=(
+                "With --async-unused-samples-handler early_exit: samples in the probe that decides whether a new "
+                "prompt gets a continuation of --n-samples-per-prompt samples."
+            )
+        ),
+    ] = 8
+    early_exit_min_probe_pass_rate: A[
+        float | None,
+        Arg(
+            help=(
+                "With --async-unused-samples-handler early_exit: lowest probe pass rate (fraction of probe samples "
+                "with a reward of 1) that gets a continuation, inclusive. Unset: any rate above 0, so a probe "
+                "with every sample wrong exits."
+            )
+        ),
+    ] = None
+    early_exit_max_probe_pass_rate: A[
+        float | None,
+        Arg(
+            help=(
+                "With --async-unused-samples-handler early_exit: highest probe pass rate that gets a "
+                "continuation, inclusive. Unset: any rate below 1, so a probe with every sample right exits."
+            )
+        ),
+    ] = None
+    early_exit_merge_probe: A[
+        bool,
+        Arg(
+            action=argparse.BooleanOptionalAction,
+            help=(
+                "With --async-unused-samples-handler early_exit: train a continued probe merged with its "
+                "continuation as one group (requires --use-dynamic-global-batch-size). Pass "
+                "--no-early-exit-merge-probe to train the continuation alone."
             ),
         ),
     ] = True
