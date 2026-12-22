@@ -254,9 +254,7 @@ class TestMergeBeforeFilter:
         args = _make_single_policy_args(
             async_unused_samples_handler=handler, dynamic_sampling_filter_path=f"{__name__}._record_filter_input"
         )
-        policy = make_resampling_policy(
-            args, data_source=None, requeue=lambda group: None, admission_changed=lambda: None
-        )
+        policy = make_resampling_policy(args, data_source=None, admission_changed=lambda: None)
         buffer = DefaultDataBuffer(DataBufferConstructorInput(args=args, resampling_policy=policy))
         first, second = _make_finished_group(1, reward=0.0), _make_finished_group(1, reward=1.0)
 

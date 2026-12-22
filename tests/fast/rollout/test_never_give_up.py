@@ -84,9 +84,9 @@ def _make_ngu(admission_changed=lambda: None, **overrides) -> tuple[NeverGiveUp,
     ngu = NeverGiveUp(
         _args(**overrides),
         admission_changed=admission_changed,
-        requeue=requeued.append,
         reserve_sample_indices=requeued.reserve,
     )
+    ngu._queue = requeued  # the policy's own queue, so the tests see what it requeues
     return ngu, requeued
 
 
@@ -423,7 +423,7 @@ def _versioned(chain_id: int, *versions: int, first_index: int = 0) -> list[Samp
 class TestDefaultDataBufferWithNeverGiveUp:
     @staticmethod
     def _buffer(**overrides) -> tuple[DefaultDataBuffer, _Requeued, list]:
-        """``admissions`` counts the failed rounds NGU dropped, which wake the producer."""
+        """``admissions`` counts what wakes the producer: failed rounds NGU dropped, and groups it requeued."""
         admissions = []
         ngu, requeued = _make_ngu(admission_changed=lambda: admissions.append(True), **overrides)
         buffer = DefaultDataBuffer(DataBufferConstructorInput(args=ngu._args, resampling_policy=ngu))
@@ -460,7 +460,7 @@ class TestDefaultDataBufferWithNeverGiveUp:
         await buffer.put(_entry(retry))
 
         assert [group[0].group_index for group in requeued] == [0]
-        assert len(admissions) == 1  # the aborted copy itself is dropped
+        assert len(admissions) == 3  # the first retry, the aborted copy dropped, and its redo
 
     async def test_consuming_a_merged_group_prunes_stale_attempts_instead_of_dropping_it(self):
         buffer, requeued, _ = self._buffer(max_weight_staleness=2)
@@ -482,7 +482,7 @@ class TestDefaultDataBufferWithNeverGiveUp:
 
         assert entry.group[0].group_index == 1  # the fresh group trains
         assert buffer.get_metrics()["rollout/fully_async/stale_groups_filtered"] == 1
-        assert len(admissions) == 1  # the stale group itself is dropped
+        assert len(admissions) == 2  # the stale group itself is dropped, then requeued
         [retry] = requeued
         assert retry[0].group_index == 0
 

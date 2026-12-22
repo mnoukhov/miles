@@ -149,7 +149,7 @@ async def test_running_generation_is_restored_as_a_clean_retry(monkeypatch, tmp_
     restored = make_fn(monkeypatch, _checkpoint_args(tmp_path), FakeDataSource())
     restored.load(tmp_path)
 
-    [pending] = restored._retry_buffer
+    [pending] = restored._resampling_policy._queue
     assert all(sample.response == "" for sample in pending)
 
 
@@ -237,7 +237,7 @@ async def test_aborted_group_in_retry_queue_survives_checkpoint(monkeypatch, tmp
     restored = make_fn(monkeypatch, fn.args, FakeDataSource())
     restored.load(tmp_path)
 
-    [pending] = restored._retry_buffer
+    [pending] = restored._resampling_policy._queue
     assert [sample.index for sample in pending] == [60, 61]
     assert all(sample.response == "" for sample in pending)
 
@@ -259,7 +259,7 @@ async def test_a_group_blocked_in_put_is_restored_as_a_clean_retry(monkeypatch, 
     restored = make_fn(monkeypatch, args, FakeDataSource(), generate=_generate_and_reward)
     restored.load(tmp_path)
 
-    [pending] = restored._retry_buffer
+    [pending] = restored._resampling_policy._queue
     assert [sample.index for sample in pending] == [20, 21]
     assert all(sample.response == "" for sample in pending)
     assert [entry.group[0].group_index for entry in restored._output.state_dict()] == [1]
@@ -269,4 +269,4 @@ async def test_a_group_blocked_in_put_is_restored_as_a_clean_retry(monkeypatch, 
         await restored.dispose()
     trained = [[sample.index for sample in group] for output in outputs for group in output.samples]
     assert trained == [[10, 11], [20, 21]]
-    assert not restored._retry_buffer
+    assert not restored._resampling_policy._queue

@@ -345,13 +345,13 @@ class TestRetryBuffer:
         source = FakeDataSource()
         fn = make_fn(monkeypatch, make_args(rollout_batch_size=1), source)
         group = make_group(7)
-        fn._requeue(group)
+        fn._resampling_policy.requeue(group)
 
         task = fn._submit_one_group()
 
         assert [x.prompt_group for x in fn._running_tasks] == [group]
         assert source.num_get_calls == 0
-        assert not fn._retry_buffer
+        assert not fn._resampling_policy._queue
         await task
 
 
@@ -382,7 +382,7 @@ async def test_aborted_group_recycled(monkeypatch):
     await asyncio.wait_for(retried.wait(), timeout=5)
 
     assert calls >= 2
-    assert not fn._retry_buffer
+    assert not fn._resampling_policy._queue
     # reset_for_retry cleared generated outputs so the prompt can be re-sampled
     assert all(sample.response == "" and sample.weight_versions == [] for sample in aborted)
     assert output.metrics["rollout/fully_async/aborted_groups_filtered"] == 1
@@ -398,7 +398,7 @@ async def test_missing_reward_group_dropped_without_recycling(monkeypatch):
 
     output = await fn(train_input(rollout_id=0))
 
-    assert not fn._retry_buffer
+    assert not fn._resampling_policy._queue
     assert output.samples[0][0].group_index != 1
     assert output.metrics["rollout/dynamic_filter/drop_group_has_missing_reward"] == 1
 
@@ -437,7 +437,7 @@ async def test_stale_group_recycled(monkeypatch):
     output = await fn(train_input(rollout_id=0, weight_version=10))
 
     assert data_source.num_get_calls >= 1
-    assert not fn._retry_buffer
+    assert not fn._resampling_policy._queue
     assert output.metrics["rollout/fully_async/stale_groups_filtered"] == 1
     # max_staleness measures what training consumed, and the stale group never got that far
     assert output.metrics["rollout/fully_async/max_staleness"] == 0
@@ -450,7 +450,7 @@ async def test_stale_group_dropped_by_default(monkeypatch):
 
     output = await fn(train_input(rollout_id=0, weight_version=10))
 
-    assert not fn._retry_buffer
+    assert not fn._resampling_policy._queue
     assert output.metrics["rollout/fully_async/stale_groups_filtered"] == 1
 
 
@@ -523,7 +523,7 @@ async def test_sample_cancellation_aborts_group_without_stopping_worker(
         assert all(sample.response == "" and sample.weight_versions == [] for sample in prompt_group)
     else:
         assert not retried_samples
-        assert not fn._retry_buffer
+        assert not fn._resampling_policy._queue
         assert all(sample.group_index != 1 for group in output.samples for sample in group)
         assert all(sample.status == Sample.Status.COMPLETED for sample in prompt_group)
 
@@ -560,7 +560,7 @@ async def test_worker_cancellation_still_propagates(monkeypatch: pytest.MonkeyPa
         with pytest.raises(asyncio.CancelledError):
             await asyncio.wait_for(drain, timeout=2)
         assert fn._worker.cancelled()
-        assert not fn._retry_buffer
+        assert not fn._resampling_policy._queue
         assert fn._output.get_metrics()["rollout/fully_async/aborted_groups_filtered"] == 0
     finally:
         release.set()
@@ -652,7 +652,7 @@ async def test_nested_group_recycles_the_flat_prompt_group(monkeypatch):
     await asyncio.wait_for(retried.wait(), timeout=5)
 
     assert data_source.num_get_calls >= 1
-    assert not fn._retry_buffer
+    assert not fn._resampling_policy._queue
     assert all(isinstance(sample, Sample) for sample in submitted[1])
     assert len(submitted) > 1
     assert len(output.samples) == 1
@@ -678,7 +678,7 @@ async def test_dynamic_filter_drops_group_without_recycling(monkeypatch):
     assert len(output.samples) == 1
     assert output.samples[0][0].group_index != 1
     # Dropped even with handler="retry": filter rejections bypass the unused handler.
-    assert not fn._retry_buffer
+    assert not fn._resampling_policy._queue
     assert output.metrics["rollout/dynamic_filter/drop_rejected"] == 1
 
 
@@ -1808,8 +1808,8 @@ class TestInFlightBudget:
         source = FakeDataSource()
         fn = make_fn(monkeypatch, make_args(rollout_batch_size=1), source)
         first, second = make_group(1), make_group(2)
-        fn._requeue(first)
-        fn._requeue(second)
+        fn._resampling_policy.requeue(first)
+        fn._resampling_policy.requeue(second)
 
         tasks = [fn._submit_one_group() for _ in range(3)]
         submitted = [x.prompt_group for x in fn._running_tasks]
@@ -1950,7 +1950,7 @@ class TestResamplingPolicy:
 
         fn._resampling_policy(_entry(group), data_buffer.GroupOutcome.ABORTED)
 
-        [queued] = fn._retry_buffer
+        [queued] = fn._resampling_policy._queue
         assert queued is group
         assert [sample.response for sample in queued] == ["", ""]
         assert [sample.weight_versions for sample in queued] == [[], []]
@@ -2003,7 +2003,7 @@ class TestResamplingPolicy:
 
         fn._resampling_policy(_entry(group), outcome)
 
-        assert not fn._retry_buffer and not fn._admission_changed.is_set()
+        assert not fn._resampling_policy._queue and not fn._admission_changed.is_set()
         assert read_events(sample_flow_event_dir) == []
         assert [sample.response for sample in group] == ["ok", "ok"]
 
