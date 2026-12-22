@@ -71,8 +71,8 @@ class NeverGiveUp(NoResampling):
     judges, and the buffer trains on, whatever ``entry.group`` holds afterwards. The pending chains
     live here, so one instance outlives a single rollout and is checkpointed with the rollout function.
 
-    ``requeue`` resubmits a prompt group ahead of new prompts; ``reserve_sample_indices`` hands out
-    fresh ``Sample.index`` values for the retries (the data source's counter).
+    ``reserve_sample_indices`` hands out fresh ``Sample.index`` values for the retries (the data
+    source's counter).
     """
 
     def __init__(
@@ -80,11 +80,9 @@ class NeverGiveUp(NoResampling):
         args,
         *,
         admission_changed: Callable[[], None],
-        requeue: Callable[[list[Sample]], None],
         reserve_sample_indices: Callable[[int], list[int]],
     ):
         super().__init__(args, admission_changed=admission_changed)
-        self._requeue = requeue
         self._reserve_sample_indices = reserve_sample_indices
         self._chains: dict[int, PendingChain] = {}
         self._metrics = Counter()
@@ -239,7 +237,7 @@ class NeverGiveUp(NoResampling):
 
     def _requeue_chain(self, retry_template: Sample) -> None:
         sample_indices = self._reserve_sample_indices(self._args.n_samples_per_prompt)
-        self._requeue(make_retry_group(retry_template, sample_indices=sample_indices))
+        self.requeue(make_retry_group(retry_template, sample_indices=sample_indices))
 
 
 def _chain_id(group: list[Sample]) -> int:

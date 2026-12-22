@@ -50,7 +50,34 @@ REWARD_BASELINE_KEY = "reward_baseline"
 
 
 class ResamplingPolicy:
-    """Told the outcome of every finished group; decides what happens to its prompt next."""
+    """Told the outcome of every finished group; decides what happens to its prompt next, and what the
+    producer submits next.
+
+    The policy owns the queue of prompt groups to submit again (:meth:`requeue`), which go out ahead of
+    new prompts (:meth:`next_group`). ``admission_changed`` tells the producer that its submissions may
+    change: a group was requeued, or left without training.
+    """
+
+    def __init__(self, *, admission_changed: Callable[[], None] = lambda: None):
+        self._admission_changed = admission_changed
+        self._queue: list[list[Sample]] = []
+
+    def requeue(self, prompt_group: list[Sample]) -> None:
+        """Submit ``prompt_group`` again, ahead of new prompts."""
+        self._queue.append(prompt_group)
+        self._admission_changed()
+
+    def next_group(self, draw_new: Callable[[], list[Sample]]) -> list[Sample]:
+        """The prompt group to submit next: the oldest requeued one, or else a new one from ``draw_new``."""
+        return self._queue.pop(0) if self._queue else draw_new()
+
+    def queued_groups(self) -> list[list[Sample]]:
+        """The requeued groups not yet submitted, oldest first (checkpointed by the rollout function)."""
+        return list(self._queue)
+
+    def restore_queue(self, prompt_groups: list[list[Sample]]) -> None:
+        """Queue groups restored from a checkpoint, ahead of anything requeued since."""
+        self._queue[:0] = prompt_groups
 
     def __call__(self, entry: DataBufferInput, outcome: GroupOutcome) -> None:
         raise NotImplementedError
@@ -94,8 +121,8 @@ class NoResampling(ResamplingPolicy):
     """``drop``: a failed round is discarded and recorded as dropped."""
 
     def __init__(self, args, *, admission_changed: Callable[[], None]):
+        super().__init__(admission_changed=admission_changed)
         self._args = args
-        self._admission_changed = admission_changed
 
     def __call__(self, entry: DataBufferInput, outcome: GroupOutcome) -> None:
         if outcome in FAILED_OUTCOMES:
@@ -108,34 +135,30 @@ class NoResampling(ResamplingPolicy):
 class ResampleOnFailure(ResamplingPolicy):
     """``retry``: a failed round's prompt group is reset and submitted again."""
 
-    def __init__(self, *, requeue: Callable[[list[Sample]], None]):
-        self._requeue = requeue
-
     def __call__(self, entry: DataBufferInput, outcome: GroupOutcome) -> None:
         if outcome in FAILED_OUTCOMES:
             for sample in entry.prompt_group:
                 sample.reset_for_retry()
-            self._requeue(entry.prompt_group)
+            self.requeue(entry.prompt_group)
 
 
 def make_resampling_policy(
     args,
     *,
     data_source,
-    requeue: Callable[[list[Sample]], None],
     admission_changed: Callable[[], None],
 ) -> ResamplingPolicy:
     """The policy ``--async-unused-samples-handler`` names.
 
-    ``requeue`` submits a prompt group again ahead of new prompts, and ``admission_changed`` tells
-    the producer that a group left without training. never_give_up also takes fresh sample indices
-    for its retries from ``data_source``.
+    ``admission_changed`` tells the producer that its submissions may change (see
+    :class:`ResamplingPolicy`). never_give_up also takes fresh sample indices for its retries from
+    ``data_source``.
     """
     name = args.async_unused_samples_handler
     if name == "drop":
         return NoResampling(args, admission_changed=admission_changed)
     if name == "retry":
-        return ResampleOnFailure(requeue=requeue)
+        return ResampleOnFailure(admission_changed=admission_changed)
     assert name == "never_give_up", f"unknown --async-unused-samples-handler {name!r}"
     # Imported here: NeverGiveUp subclasses NoResampling from this module.
     from miles.rollout.never_give_up import NeverGiveUp
@@ -143,7 +166,6 @@ def make_resampling_policy(
     return NeverGiveUp(
         args,
         admission_changed=admission_changed,
-        requeue=requeue,
         reserve_sample_indices=data_source.reserve_sample_indices,
     )
 

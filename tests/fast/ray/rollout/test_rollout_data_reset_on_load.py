@@ -123,7 +123,7 @@ def test_a_fully_async_reset_records_every_saved_group_as_dropped(tmp_path: Path
     rollout_fn.drop_saved_in_flight(tmp_path)
 
     assert dropped == [0, 1, 2]
-    assert not rollout_fn.__dict__.get("_retry_buffer")
+    assert "_resampling_policy" not in rollout_fn.__dict__  # nothing was queued to run again
 
 
 def test_a_custom_buffer_drops_its_own_saved_layout(tmp_path: Path) -> None:

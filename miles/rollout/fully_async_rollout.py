@@ -19,7 +19,6 @@ rollout engines, pausing producer submissions for the duration of the
 import asyncio
 import copy
 import logging
-from collections import deque
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -90,7 +89,6 @@ class FullyAsyncRolloutFn(BaseRolloutFn):
         self._resampling_policy = make_resampling_policy(
             self.args,
             data_source=self.data_source,
-            requeue=self._requeue,
             admission_changed=self._admission_changed.set,
         )
         default_buffer_cls = DefaultMultiDataBuffer if self.args.raw_megatron.is_multi_policy else DefaultDataBuffer
@@ -101,7 +99,6 @@ class FullyAsyncRolloutFn(BaseRolloutFn):
         self._output: DataBuffer = buffer_cls(
             DataBufferConstructorInput(args=self.args, resampling_policy=self._resampling_policy)
         )
-        self._retry_buffer: deque[list[Sample]] = deque()
         self._running_tasks: list[_RunningTask] = []
 
     async def __call__(self, input: RolloutFnInput) -> RolloutFnOutput:
@@ -156,7 +153,7 @@ class FullyAsyncRolloutFn(BaseRolloutFn):
         return self.args.rollout_batch_size
 
     def _submit_one_group(self) -> asyncio.Task:
-        samples = [self._retry_buffer.popleft()] if self._retry_buffer else self.data_source.get_samples(1)
+        samples = [self._resampling_policy.next_group(lambda: self.data_source.get_samples(1)[0])]
         stamp_kv_cache_namespace(samples, namespace=self._curr_kv_cache_namespace)
         self._scheduler.on_submit(samples)
         [prompt_group] = samples
@@ -277,14 +274,9 @@ class FullyAsyncRolloutFn(BaseRolloutFn):
         metrics = self._output.get_metrics(input.trainer_model_id) | self._resampling_policy.rollout_metrics(data)
         return RolloutFnTrainOutput(samples=data, metrics=metrics)
 
-    def _requeue(self, prompt_group: list[Sample]) -> None:
-        """Submit ``prompt_group`` again ahead of new prompts."""
-        self._retry_buffer.append(prompt_group)
-        self._admission_changed.set()
-
     def save(self, directory: Path) -> None:
         state = _FullyAsyncRolloutState(
-            retry_buffer=list(self._retry_buffer),
+            retry_buffer=self._resampling_policy.queued_groups(),
             running=[_copy_and_reset_for_retry(x.prompt_group) for x in self._running_tasks],
             output=self._output.state_dict(),
             resampling_policy=self._resampling_policy.state_dict(),
@@ -294,8 +286,10 @@ class FullyAsyncRolloutFn(BaseRolloutFn):
     def load(self, directory: Path) -> None:
         assert self._worker is None, "restore the fully async rollout state before producer startup"
         state: _FullyAsyncRolloutState = load_simple_checkpoint(directory=directory)
-        assert not self._retry_buffer, "restore the fully async rollout state before any group was recycled"
-        self._retry_buffer = deque([*state.retry_buffer, *state.running])
+        assert (
+            not self._resampling_policy.queued_groups()
+        ), "restore the fully async rollout state before any group was recycled"
+        self._resampling_policy.restore_queue([*state.retry_buffer, *state.running])
         # Before the buffer, which may tell the policy about groups it cannot restore.
         # A checkpoint from before resampling policies unpickles to the field's class default, None.
         if state.resampling_policy is not None:
